@@ -3,10 +3,16 @@
 param(
   [string]$Term = '26f',
   [string]$Class = 'EGN4952C',
-  [string]$Group = 'G06',
+  [string]$Group = 'G20',
   [string]$Project = 'Pendulum',
   [string]$Version = '2',
-  [string]$Pcb = "$PSScriptRoot\..\KiCad\PendulumV2\26S_EGN4952C_G6_PENDULUM_V2.kicad_pcb"
+  [string]$Pcb = "$PSScriptRoot\..\KiCad\PendulumV2\26S_EGN4952C_G6_PENDULUM_V2.kicad_pcb",
+  # Completion statement: names printed on it. With -Sign, each row gets today's date and the name
+  # in a script font as an electronic signature (file named ..._Completion_Statement_V#.pdf/.png).
+  [string[]]$Names = @('Victor Borden','Peter Awonusonu','Dylan Florencio','Christopher Vega','Alex Carillo'),
+  [switch]$Sign,
+  # Only (re)make the completion statement; leave the board exports alone.
+  [switch]$StatementOnly
 )
 $ErrorActionPreference = 'Stop'
 $cli = 'C:\Program Files\KiCad\9.0\bin\kicad-cli.exe'
@@ -18,6 +24,7 @@ $base = "${Term}_${Class}_${Group}_${Project}"
 $v = "_V$Version"
 $out = Join-Path $src "Upload_${Term}$v"
 $raw = Join-Path $out '_raw'
+if (-not $StatementOnly) {
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory -Force $raw | Out-Null
 
@@ -42,10 +49,18 @@ foreach ($k in $map.Keys) {
 # Mirrored so it shows the board as seen from the bottom; holes plotted at actual size for pushing parts through.
 & $cli pcb export pdf --mode-single --layers 'B.Cu,Edge.Cuts' --mirror --black-and-white --drill-shape-opt 2 `
   --output "$out\$base-Paper_Fit_Print_PRINT_AT_100pct$v.pdf" $Pcb | Out-Null
+Copy-Item $Pcb "$out\$base$v.kicad_pcb"
+Copy-Item $sch "$out\$base$v.kicad_sch"
+Remove-Item $raw -Recurse -Force
+}
 
-# Completion statement to print, sign, and photograph (exact wording required by the lab).
-$names = @('Victor Borden','Peter Awonusonu','Dylan Florencio','Christopher Vega','Alex Carillo')
-$rows = ($names | ForEach-Object { "<tr><td>$_</td><td></td><td></td></tr>" }) -join "`n"
+# Completion statement (exact wording required by the lab). Unsigned: blank date/signature to print and sign.
+New-Item -ItemType Directory -Force $out | Out-Null
+$today = Get-Date -Format 'MM/dd/yyyy'
+$rows = ($Names | ForEach-Object {
+  if ($Sign) { "<tr><td>$_</td><td>$today</td><td class=`"sig`">$_</td></tr>" } else { "<tr><td>$_</td><td></td><td></td></tr>" }
+}) -join "`n"
+$stmtName = if ($Sign) { "$base-Completion_Statement$v" } else { "$base-Completion_Statement_TO_SIGN$v" }
 $html = @"
 <!doctype html><html><head><meta charset="utf-8"><title>Completion Statement</title>
 <style>
@@ -57,6 +72,8 @@ $html = @"
  th { text-align: left; font-size: 11pt; border-bottom: 1.5px solid #000; padding: 4pt; }
  td { height: 40pt; border-bottom: 1px solid #000; padding: 4pt; vertical-align: bottom; }
  td:nth-child(1) { width: 34%; } td:nth-child(2) { width: 22%; }
+ @media screen { body { padding: 48px 56px; } }
+ td.sig { font-family: 'Segoe Script', 'Lucida Handwriting', cursive; font-size: 20pt; color: #1a2a6c; }
 </style></head><body>
 <h1>PCB Completion Statement</h1>
 <div class="sub">$Class &middot; Group $Group &middot; $Project &middot; Version $Version</div>
@@ -75,12 +92,15 @@ Set-Content -Path $htmlPath -Value $html -Encoding utf8
 $edge = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
 Start-Process -FilePath $edge -Wait -WindowStyle Hidden -RedirectStandardError (Join-Path $env:TEMP 'edge_pdf.log') -ArgumentList @(
   '--headless', '--disable-gpu', '--no-pdf-header-footer', '--print-to-pdf-no-header',
-  "`"--print-to-pdf=$out\$base-Completion_Statement_TO_SIGN$v.pdf`"", "file:///$($htmlPath -replace '\\','/')")
+  "`"--print-to-pdf=$out\$stmtName.pdf`"", "file:///$($htmlPath -replace '\\','/')")
+if ($Sign) {  # the lab asks for an image of the signed statement, so also save a PNG
+  Start-Process -FilePath $edge -Wait -WindowStyle Hidden -RedirectStandardError (Join-Path $env:TEMP 'edge_png.log') -ArgumentList @(
+    '--headless', '--disable-gpu', '--hide-scrollbars', "--window-size=1100,$(360 + 60 * $Names.Count)",
+    "`"--screenshot=$out\$stmtName.png`"", "file:///$($htmlPath -replace '\\','/')")
+  Remove-Item "$out\$base-Completion_Statement_TO_SIGN$v.pdf" -ErrorAction SilentlyContinue
+}
 Remove-Item $htmlPath -ErrorAction SilentlyContinue
-
-Copy-Item $Pcb "$out\$base$v.kicad_pcb"
-Copy-Item $sch "$out\$base$v.kicad_sch"
-Remove-Item $raw -Recurse -Force
+if ($StatementOnly) { Get-ChildItem $out -Filter '*Completion*' | Select-Object Name, Length | Format-Table -AutoSize; return }
 
 Get-ChildItem $out | Select-Object Name, Length | Format-Table -AutoSize
 Select-String "$out\${base}-DRC_report$v.txt" -Pattern '^\*\* Found' | ForEach-Object { $_.Line }

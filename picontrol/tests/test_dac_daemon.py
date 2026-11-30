@@ -73,9 +73,35 @@ def test_homing_timeout_pulses_stop(monkeypatch, tmp_path):
     monkeypatch.setattr(dac_daemon, "mqtt_publish", published.append)
     monkeypatch.setattr(dac_daemon.lgpio, "gpio_read", lambda h, pin: 0, raising=False)
     monkeypatch.setattr(dac_daemon, "HOMING_TIMEOUT_S", 0.2)
-    dac_daemon.launch_experiment("M", {})
+    dac_daemon.launch_experiment("M", {}, dac_daemon._bump_gen())
     assert pulses == [dac_daemon.GPIO_HOME_START, dac_daemon.GPIO_STOP]
     assert "error:homing_timeout" in published
+
+
+def test_stop_during_homing_cancels_the_launch(monkeypatch, tmp_path):
+    """Stop used to wait in the MQTT queue until homing finished and the model had launched."""
+    import json, threading, time
+    home_done, pulses, launched = [0], [], []
+    monkeypatch.setattr(dac_daemon, "MODELS_DIR", str(tmp_path))
+    (tmp_path / "M.elf").write_text("")
+    monkeypatch.setattr(dac_daemon, "gpio_pulse", lambda pin, *a: pulses.append(pin))
+    monkeypatch.setattr(dac_daemon, "mqtt_publish", lambda s: None)
+    monkeypatch.setattr(dac_daemon, "write_params", lambda p: None)
+    monkeypatch.setattr(dac_daemon, "_model_process", None)
+    monkeypatch.setattr(dac_daemon.lgpio, "gpio_read", lambda h, pin: home_done[0], raising=False)
+    monkeypatch.setattr(dac_daemon.subprocess, "Popen", lambda *a, **k: launched.append(a))
+    monkeypatch.setattr(dac_daemon.subprocess, "run", lambda *a, **k: types.SimpleNamespace(stdout="", returncode=1))
+    threads, RealThread = [], threading.Thread
+    monkeypatch.setattr(dac_daemon.threading, "Thread", lambda *a, **k: threads.append(RealThread(*a, **k)) or threads[-1])
+    t0 = time.monotonic()
+    dac_daemon.on_message(None, None, FakeMsg(json.dumps({"command": "sta", "experiment": "M"})))
+    assert time.monotonic() - t0 < 0.5                    # callback no longer blocks on homing
+    time.sleep(0.3)
+    dac_daemon.on_message(None, None, FakeMsg('{"command": "sto"}'))
+    assert dac_daemon.GPIO_STOP in pulses                  # ESP32 told to abort homing at once
+    home_done[0] = 1                                       # homing "finishes" after the Stop
+    threads[0].join(2)
+    assert launched == []                                  # model never started
 
 
 class FakeMsg:
@@ -102,10 +128,14 @@ class FakeEsp:
 @pytest.fixture
 def routes(monkeypatch):
     calls, published = [], []
-    monkeypatch.setattr(dac_daemon, "launch_experiment", lambda exp, params: calls.append(("simulink", exp)))
+    monkeypatch.setattr(dac_daemon, "launch_experiment", lambda exp, params, gen: calls.append(("simulink", exp)))
     monkeypatch.setattr(dac_daemon, "gpio_pulse", lambda pin, *a: calls.append(("pulse", pin)))
     monkeypatch.setattr(dac_daemon, "mqtt_publish", published.append)
     monkeypatch.setattr(dac_daemon, "_model_process", None)
+    monkeypatch.setattr(dac_daemon.subprocess, "run", lambda *a, **k: types.SimpleNamespace(stdout="", returncode=1))
+    # starts run in a thread now; wait for it so the assertions see the result
+    real_start = dac_daemon.start_async
+    monkeypatch.setattr(dac_daemon, "start_async", lambda exp, params: real_start(exp, params).join(2))
     return calls, published
 
 

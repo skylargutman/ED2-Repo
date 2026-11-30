@@ -56,6 +56,7 @@ import logging
 import sys
 import json
 import os
+import threading
 import paho.mqtt.client as mqtt
 
 import esp32_usb
@@ -116,6 +117,25 @@ _current_exp    = None   # currently running experiment name (no .elf)
 _model_process  = None   # subprocess.Popen handle for running model
 _dac_present    = False  # MCP4725 answered on I2C — set by dac_probe()
 _esp            = None   # esp32_usb.Esp32Usb — set in esp_open() when the ESP32's USB is plugged in
+
+# Start/stop coordination (2026-11-30). A start used to run inside the MQTT callback and
+# block it for the whole homing wait (up to 60 s), so a Stop pressed meanwhile sat in the
+# queue and only ran after the model had launched. Now a start runs in its own thread and
+# every command bumps _cmd_gen: a launch that sees the counter change gives up (Stop wins).
+_cmd_gen        = 0
+_gen_lock       = threading.Lock()   # guards _cmd_gen
+_launch_lock    = threading.Lock()   # one launch at a time
+_proc_lock      = threading.RLock()  # guards _model_process / _current_exp / SIMULINK_PROCESS_NAME
+
+def _bump_gen() -> int:
+    global _cmd_gen
+    with _gen_lock:
+        _cmd_gen += 1
+        return _cmd_gen
+
+def _superseded(gen: int) -> bool:
+    with _gen_lock:
+        return gen != _cmd_gen
 
 # =============================================================================
 # MCP4725 DAC helpers
@@ -214,19 +234,27 @@ def write_params(params: dict):
     except Exception as e:
         log.error(f"Failed to write params: {e}")
 
-def launch_experiment(exp_name: str, params: dict):
+def launch_experiment(exp_name: str, params: dict, gen: int):
     """Stop any running model, home cart, wait for homing complete signal,
-    write params, launch new experiment."""
+    write params, launch new experiment. Gives up as soon as a newer command
+    (Stop, or another Start) arrives: _superseded(gen)."""
     global _current_exp, _model_process, SIMULINK_PROCESS_NAME
 
     # Stop any currently running model first
     stop_experiment()
+    if _superseded(gen):
+        return
 
     elf_path = os.path.join(MODELS_DIR, f"{exp_name}.elf")
     if not os.path.isfile(elf_path):
         log.error(f"Model not found: {elf_path}")
         mqtt_publish(f"error:model_not_found:{exp_name}")
         return
+
+    # Log everything the ESP32 prints over USB during this run (homing, 500 Hz "D" lines, the
+    # reason it ends a run) to ~/picontrol/logs/<time>_Sim_<exp>.log. Only firmware runs were logged.
+    if _esp is not None:
+        _esp._open_log(f"Sim_{exp_name}")
 
     # Trigger homing on ESP32 #2
     log.info("Triggering homing before experiment launch...")
@@ -238,6 +266,9 @@ def launch_experiment(exp_name: str, params: dict):
     start_time = time.time()
     homing_ok = False
     while time.time() - start_time < HOMING_TIMEOUT_S:
+        if _superseded(gen):
+            log.info(f"Launch of {exp_name} cancelled during homing (newer command)")
+            return
         if lgpio.gpio_read(_gpio_handle, GPIO_HOME_DONE) == 1:
             homing_ok = True
             log.info(f"Homing complete signal received on GPIO {GPIO_HOME_DONE}")
@@ -253,20 +284,25 @@ def launch_experiment(exp_name: str, params: dict):
     # Write parameters for Simulink to read at startup
     write_params(params)
 
-    # Launch model as sudo
-    try:
-        _model_process = subprocess.Popen(
-            ["sudo", elf_path],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL
-        )
-        _current_exp = exp_name
-        SIMULINK_PROCESS_NAME = f"{exp_name}.elf"
-        log.info(f"Launched experiment: {exp_name} (PID {_model_process.pid})")
-        mqtt_publish(f"running:{exp_name}")
-    except Exception as e:
-        log.error(f"Failed to launch {elf_path}: {e}")
-        mqtt_publish(f"error:launch_failed:{exp_name}")
+    # Launch model as sudo. Checked again under the lock so a Stop that lands
+    # right now either prevents the launch or kills the new process.
+    with _proc_lock:
+        if _superseded(gen):
+            log.info(f"Launch of {exp_name} cancelled after homing (newer command)")
+            return
+        try:
+            _model_process = subprocess.Popen(
+                ["sudo", elf_path],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL
+            )
+            _current_exp = exp_name
+            SIMULINK_PROCESS_NAME = f"{exp_name}.elf"
+            log.info(f"Launched experiment: {exp_name} (PID {_model_process.pid})")
+            mqtt_publish(f"running:{exp_name}")
+        except Exception as e:
+            log.error(f"Failed to launch {elf_path}: {e}")
+            mqtt_publish(f"error:launch_failed:{exp_name}")
 
 def esp_open():
     """Open the ESP32's USB port, if it is plugged in, for firmware experiments."""
@@ -283,14 +319,19 @@ def esp_open():
         log.error(f"Failed to open ESP32 USB port {port}: {e}")
         _esp = None
 
-def launch_firmware_experiment(exp_name: str):
+def launch_firmware_experiment(exp_name: str, gen: int):
     """Run a website experiment on the ESP32's own firmware (see esp32_usb.py)."""
     stop_experiment()
+    if _superseded(gen):
+        return
     if _esp is None:
         log.error(f"{exp_name} runs on the ESP32 firmware, but its USB port is not open")
         mqtt_publish("error:esp32_usb_missing")
         return
     if _esp.start(exp_name):
+        if _superseded(gen):   # Stop arrived while the ESP32 was still answering
+            _esp.stop_session(reason="stopped during start")
+            return
         log.info(f"Firmware experiment started: {exp_name} "
                  f"({esp32_usb.FIRMWARE_EXPERIMENTS[exp_name]}, {esp32_usb.RUN_S:.0f} s)")
     else:
@@ -305,18 +346,30 @@ def stop_experiment():
     if _esp is not None and _esp.running:
         _esp.stop_session(reason="stopped by the Pi")
 
-    if _model_process is not None:
+    with _proc_lock:
+        if _model_process is not None:
+            try:
+                subprocess.run(["sudo", "kill", str(_model_process.pid)],
+                               capture_output=True)
+                _model_process.wait(timeout=3)
+                log.info(f"Stopped experiment: {_current_exp}")
+            except Exception as e:
+                # used to give up here and forget the model while it kept running
+                log.error(f"Model did not exit on SIGTERM ({e}); killing it")
+                subprocess.run(["sudo", "kill", "-9", str(_model_process.pid)], capture_output=True)
+            finally:
+                _model_process        = None
+                _current_exp          = None
+                SIMULINK_PROCESS_NAME = ""
+        # Any model still running from this directory (e.g. one the daemon lost track of
+        # across a restart) is killed too: only one experiment may drive the cart.
         try:
-            subprocess.run(["sudo", "kill", str(_model_process.pid)],
-                           capture_output=True)
-            _model_process.wait(timeout=3)
-            log.info(f"Stopped experiment: {_current_exp}")
+            left = subprocess.run(["pgrep", "-f", f"^{MODELS_DIR}/.*\\.elf"], capture_output=True, text=True).stdout.split()
+            if left:
+                log.warning(f"Killing leftover model process(es): {' '.join(left)}")
+                subprocess.run(["sudo", "pkill", "-9", "-f", f"^{MODELS_DIR}/.*\\.elf"], capture_output=True)
         except Exception as e:
-            log.error(f"Failed to stop model: {e}")
-        finally:
-            _model_process        = None
-            _current_exp          = None
-            SIMULINK_PROCESS_NAME = ""
+            log.error(f"Leftover-model check failed: {e}")
 
     dac_set_neutral()
     mqtt_publish("stopped")
@@ -326,6 +379,25 @@ def trigger_stop():
     log.info("Stop triggered via MQTT")
     stop_experiment()
     gpio_pulse(GPIO_STOP)  # only pulse ESP32 #2 on explicit stop command
+
+def start_async(exp: str, params: dict):
+    """Run a start in its own thread so the MQTT callback returns at once and a
+    Stop is handled immediately, even while the cart is still homing."""
+    gen = _bump_gen()
+    def run():
+        with _launch_lock:            # an older launch finishes giving up first
+            if _superseded(gen):
+                return
+            try:
+                if exp in esp32_usb.FIRMWARE_EXPERIMENTS:
+                    launch_firmware_experiment(exp, gen)
+                else:
+                    launch_experiment(exp, params, gen)
+            except Exception as e:
+                log.error(f"Launch of {exp} failed: {e}")
+    t = threading.Thread(target=run, name=f"start-{exp}", daemon=True)
+    t.start()
+    return t
 
 def trigger_homing_start():
     """Pulse GPIO_HOME_START to tell ESP32 #2 to begin homing."""
@@ -372,19 +444,17 @@ def on_message(client, userdata, msg):
                 if not exp:
                     log.error("sta command missing 'experiment' field")
                     return
-                if exp in esp32_usb.FIRMWARE_EXPERIMENTS:
-                    launch_firmware_experiment(exp)
-                else:
-                    launch_experiment(exp, params)
+                start_async(exp, params)
 
             elif cmd == "sto":
+                _bump_gen()          # cancels a launch that is still homing
                 trigger_stop()
 
             elif cmd == "home":
                 trigger_homing_start()
 
             else:
-                log.warning(f"Unknown JSON command: {command}")
+                log.warning(f"Unknown JSON command: {cmd}")
 
         except json.JSONDecodeError:
             # Fall back to plain string commands
@@ -392,6 +462,7 @@ def on_message(client, userdata, msg):
             if plain == "home":
                 trigger_homing_start()
             elif plain == "sto":
+                _bump_gen()
                 trigger_stop()
             else:
                 log.warning(f"Unknown plain command: {plain}")
@@ -433,6 +504,14 @@ def setup_mqtt() -> mqtt.Client:
 # =============================================================================
 # Simulink process detection
 # =============================================================================
+
+def run_closed() -> bool:
+    """True when the ESP32 reports no open Simulink run (GPIO_HOME_DONE low)."""
+    try:
+        return lgpio.gpio_read(_gpio_handle, GPIO_HOME_DONE) == 0
+    except Exception as e:
+        log.error(f"GPIO read failed: {e}")
+        return False
 
 def simulink_is_running() -> bool:
     """Return True if the current experiment .elf process is running."""
@@ -490,6 +569,7 @@ def run_daemon():
 
     # --- State tracking ---
     simulink_was_running = False
+    run_closed_polls = 0
 
     log.info("Daemon running. Monitoring Simulink process and MQTT commands...")
 
@@ -500,6 +580,19 @@ def run_daemon():
             if simulink_running and not simulink_was_running:
                 log.info(f"Experiment running: {_current_exp} — DAC handed off")
                 simulink_was_running = True
+                run_closed_polls = 0
+
+            # The ESP32 drops GPIO_HOME_DONE when it ends the Simulink run itself (soft limit,
+            # speed trip, limit switch, its STOP button). The model can't tell: it kept running
+            # on the last packet and the website showed frozen data until StopTime. End it here.
+            if simulink_running:
+                run_closed_polls = run_closed_polls + 1 if run_closed() else 0
+                if run_closed_polls >= 2:
+                    log.warning(f"ESP32 closed the Simulink run; stopping {_current_exp} "
+                                "(reason in the ESP32 log, ~/picontrol/logs/*_Sim_*.log)")
+                    stop_experiment()
+                    run_closed_polls = 0
+                    simulink_running = simulink_is_running()
 
             elif not simulink_running and simulink_was_running:
                 log.info(f"Experiment stopped/crashed: {_current_exp} — reclaiming DAC")

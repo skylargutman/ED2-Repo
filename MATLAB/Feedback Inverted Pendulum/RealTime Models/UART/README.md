@@ -39,12 +39,31 @@ and works on the copies in `C:\Users\super\Documents\ED2`, where MATLAB builds; 
 | `port_to_uart.m` (2026-11-06) | Ports the other 11 PiMod2 models: reader/writer subsystems, one-sprintf telemetry, Stop after StopTime |
 | `fix_models_7_2026_11_20.m` | Reader's angle First Order Hold starts at **pi** (hanging), not 0 (= upright): PendSwingUp's upright-stop fired on step 1 |
 | `fix_models_8_2026_11_20.m` | SwingHoldPendulumExtra swing-up push 0.15 -> 0.5 V (0.15 V stayed below breakaway) |
+| `fix_models_9_2026_11_30.m` | Regenerates the 9 models still on the 11-06 code (they now start the angle at pi too); PendulumTest's broker typo fixed in its hardware settings |
+| `fix_models_10_2026_11_30.m` | PendulumTest gets a CartDataWriter (sends its Constant, 0 V): with no command the ESP32 never answered, so angle read 0 and the run timed out after 30 s |
+| `fix_models_11_2026_11_30.m` | SwingHoldPendulumExtra: "Energy swing-up" MATLAB Function (`energy_swingup.m`, the ESP32 SwingBal law) replaces Feedback's fixed +-0.5 V push |
+| `fix_models_12_2026_11_30.m` | (superseded by 13) balance set points moved by the 6 deg upright offset |
+| `fix_models_13_2026_11_30.m` | SwingHoldPendulumExtra: set points back to 0 / 2*pi; a Bias (+0.1047 rad) on the reader's angle so swing-up, catch, balance and telemetry all see 0 at the true upright |
+| `fix_models_14_2026_11_30.m` | CartDataReader `decode_packet.m` resynchronises on A5 5A + XOR across reads (one stray byte used to blind a model for the whole run); all 11 models regenerated |
+| `fix_models_15_2026_11_30.m` | SwingHoldPendulumExtra: SwingBal's catch / pole-placement balance in the same function; 'angle compare value' = -1 so Feedback's balance PIDs (which banged +-2.5 V on this motor) never engage. **Swings up and balances: held 21 s within 0.7 deg, run 2026-11-30 14:50** |
+
+| `fix_models_16_2026_11_30.m` | CartIdent: weak pull back to centre (command minus 2.0 V/m x position); it drifted into the left limit switch at 16.6 s (run 15:00). **Model saved with the change, but code NOT regenerated or deployed** (session interrupted): the Pi still runs CartIdent without it. To finish: generate code (slbuild + packNGo as in the script's last lines) and `bash tools/deploy_models_to_pi.sh CartIdent` |
+
+`update_energy_swingup.m` reloads `energy_swingup.m` into the model and regenerates (for tuning its constants).
+
+The 11 ported models (`*PiMod2.slx`) are kept here since 2026-11-30. MATLAB builds from the copies in
+`C:\Users\super\Documents\ED2`; copy them back here after changing them.
+
+Rig check of all models, 2026-11-30 (after fix 14): CartControl, CraneIdent, CraneStab, InvPendIdent,
+PendSwingUp, PendulumTest, UpDownPendulum run normally; PendStabPD sends 0 V until the pendulum is held
+up by hand (by design); PendulumFriction runs but has no telemetry block (Feedback's model has none);
+CartIdent drifts (fix 16 pending); SwingHoldPendulumExtra swings up and balances.
 
 `build_pi.sh` also patches the generated code on the Pi: `ert_main.c` honours Stop blocks, and the
 UART Serial Write runs only in major time steps (models with continuous states rerun their first
 step as a minor step, which sent a second command for one reply).
 
-Models regenerated with fix 7 so far: PendSwingUp, SwingHoldPendulumExtra. Still on the 2026-11-06
-code: CraneStab, InvPendIdent, UpDownPendulum (continuous states, so they also want the UART-write
-guard), and the rest. ESP32 friction offsets for Simulink mode: `FRIC_POS_V 0.39 / FRIC_NEG_V 0.30`
+Since fix 9/10 (2026-11-30) all 11 ported models are regenerated with fix 7 and rebuilt on the Pi with
+the UART-write guard. CartControl's telemetry fields are time/position/desired/voltage (no angle); the
+website charts whatever numeric fields arrive. ESP32 friction offsets for Simulink mode: `FRIC_POS_V 0.39 / FRIC_NEG_V 0.30`
 (2026-11-20, from `tools/pi_motor_symmetry.py`; right needs ~0.15 V more to start moving).
