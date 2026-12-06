@@ -59,12 +59,8 @@ uint32_t manual_start_time = 0;
 
 // Balance controller gains (State Feedback: u = -Kx)
 // States: [theta (body), theta_dot, x (rod), x_dot]
-//float Kp_rod = 15.0f;
-//float Kp_body = 100.0f;
-
-//float Ki_rod = 25.0f;
-//float Ki_body = 100.0f;
-
+/*
+// For two weights, with 3 threads showing at the bottom.
 float Kp_rod = 10.0f;
 float Kp_body = 75.0f;
 float Ki_rod = 15.0f;
@@ -72,6 +68,16 @@ float Ki_body = 80.0f;
 float Kd_rod = 15.0f;
 float Kd_body = 20.0f;
 float scale_d = 1.0f/10000.0f;
+*/
+
+// For a single weight, with 3 threads showing at the bottom.
+float Kp_rod = 7.5f;
+float Kp_body = 57.5f;
+float Ki_rod = 10.5f;
+float Ki_body = 75.0f;
+float Kd_rod = 7.5f;
+float Kd_body = 20.0f;
+float scale_d = 1.0f/20000.0f;
 
 // Telemetry decimation
 uint16_t telemetry_counter = 0;
@@ -326,8 +332,8 @@ void controlLoopTask(void* pvParameters) {
                 //}
 
 
-                float control_rod = (Kp_rod * rod_error) + ( Ki_rod * total_rod_error) + (Kd_rod * d_rod * scale_d);
-                float control_body = (Kp_body * body_error) + (Ki_body * total_body_error) + (Kd_body * d_body * scale_d);
+                float control_rod = (Kp_rod * rod_error) + ( Ki_rod * total_rod_error) - (Kd_rod * d_rod * scale_d);
+                float control_body = (Kp_body * body_error) + (Ki_body * total_body_error) - (Kd_body * d_body * scale_d);
 
                 if(!(std::abs(control_effort) >= 20000.0f && ((total_rod_error < 0 && total_body_error > 0) || (total_rod_error > 0 && total_body_error < 0))))
                 {
@@ -350,9 +356,7 @@ void controlLoopTask(void* pvParameters) {
         if (++telemetry_counter >= (LOOP_RATE_HZ / 5)) {
             telemetry_counter = 0;
             if (currentState == STATE_BALANCE || currentState == STATE_MANUAL) {
-                //Serial.printf("[TELEM] State: %d | Body: %d | Rod: %d\n", 
-                //             currentState, body_position, rod_position);
-                Serial.printf("Current control effort: %f\n", control_effort);
+                Serial.printf("{\"type\": \"telemetry\", \"control\": \"%f\", \"body_pos\": \"%d\", \"rod_pos\": \"%d\"}\n", control_effort, body_position, rod_position);
             }
         }
 
@@ -402,8 +406,25 @@ void processCLICommand(String cmd) {
         Serial.printf("[TELEM] Rod: %d | Body: %d\n", rod_position, body_position);
         if (limit_active) Serial.println("[TELEM] Limit active!");
     }
+    else if (cmd.equalsIgnoreCase("reset")) {
+        ESP.restart();
+    }
+    else if (cmd.startsWith("rod")) {
+        int firstSpace = cmd.indexOf(' ');
+        if (firstSpace > 0) {
+            float val = cmd.substring(firstSpace + 1, cmd.length()).toFloat();
+            rod_position += val;
+        }
+    }
+    else if (cmd.startsWith("body")) {
+        int firstSpace = cmd.indexOf(' ');
+        if (firstSpace > 0) {
+            float val = cmd.substring(firstSpace + 1, cmd.length()).toFloat();
+            body_position += val;
+        }
+    }
     else {
-        Serial.println("Unknown command. Available: home, mp <pwm> <sec>, balance, zero_body, stop");
+        Serial.println("Unknown command. Available: reset, home, mp <pwm> <sec>, balance, calibrate, stop");
     }
 }
 
@@ -462,6 +483,7 @@ void loop() {
 
     if (Serial.available()) {
         String input = Serial.readStringUntil('\n');
+        Serial.println("Received '" + input + "'");
 
         processCLICommand(input);
     }
