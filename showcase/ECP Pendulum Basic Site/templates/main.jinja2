@@ -1,0 +1,27 @@
+<html lang="en">
+<head>
+    <title>ECP 505 Inverted Pendulum</title>
+</head>
+<body>
+    <button type="button" hx-post="/ctrl/start">Start</button>
+    <button type="button" hx-post="/ctrl/stop">Stop</button>
+    <button type="button" hx-post="/ctrl/reset">Reset Counts</button>
+    <hr>
+    {% for type in ["rod", "body"] %}
+        {% set formatted_type = type | title %}
+        <fieldset>
+            <legend>{{ formatted_type }} Controls</legend>
+            {% for val in ["+10", "+1", "-1", "-10"] %}
+            <button type="button" hx-post="/ctrl/{{ type }}" name="{{ val }}">{{ val }}</button>
+            {% endfor %}
+            <hr>
+            <details>
+                <summary>{{ formatted_type }} Data</summary>
+                {{ data[type] }}
+            </details>
+        </fieldset>
+    {% endfor %}
+
+    <script src="https://cdn.jsdelivr.net/npm/htmx.org@4/dist/htmx.min.js" crossorigin="anonymous"></script>
+</body>
+</html>
