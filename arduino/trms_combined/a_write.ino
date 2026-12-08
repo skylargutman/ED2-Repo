@@ -5,8 +5,9 @@
 #define CUSTOM_SDA 32
 #define CUSTOM_SCL 33
 
-const uint16_t max_value = 4095;
-const uint16_t still_value = 2048;
+const uint16_t max_value = 4096-1;
+const uint16_t still_rotor_value = 2200;
+const uint16_t still_tail_value = 2200;
 const uint16_t min_value = 0;
 
 Adafruit_MCP4725 rotorDAC;
@@ -20,7 +21,7 @@ void setupWrite() {
     Serial.printf("Failed to init Rotor DAC.");
     while (true) {}
   }
-  rotorDAC.setVoltage((int)max_value / 2, true);
+  rotorDAC.setVoltage(still_rotor_value, true);
 
   customI2C.begin(CUSTOM_SDA, CUSTOM_SCL);
   res = tailDAC.begin(0x60, &customI2C);
@@ -28,9 +29,21 @@ void setupWrite() {
     Serial.printf("Failed to init Tail DAC.");
     while (true) {}
   }
-  tailDAC.setVoltage((int)max_value / 2, true);
+  tailDAC.setVoltage(still_tail_value, true);
 
   Serial.println("Done with setup.");
+}
+
+int setRotor(int value) {
+  value = constrain(value, (int)min_value, (int)max_value);
+  rotorDAC.setVoltage(value, false);
+  return value;
+}
+
+int setTail(int value) {
+  value = constrain(value, (int)min_value, (int)max_value);
+  tailDAC.setVoltage(value, false);
+  return value;
 }
 
 /*

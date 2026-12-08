@@ -11,31 +11,44 @@ Adafruit_MCP23X17 mcp;
 #define BIT2 5   //brown swirly wire
 
 //Encoder Bits 1-8, blue wires
-#define E0 0
-#define E1 1
-#define E2 2
-#define E3 3
-#define E4 4
-#define E5 5
-#define E6 6
-#define E7 7
+#define E0 7
+#define E1 8
+#define E2 6
+#define E3 9
+#define E4 5
+#define E5 10
+#define E6 4
+#define E7 11
 
 //Encoder Bits 9-16, green wires
-#define E8 8
-#define E9 9
-#define E10 10
-#define E11 11
-#define E12 12
+#define E8 0
+#define E9 15
+#define E10 1
+#define E11 14
+#define E12 2
 #define E13 13
-#define E14 14
-#define E15 15
+#define E14 3
+#define E15 12
+
+// #define ACCUMULATION_ENABLED
 
 // Grouped Encoder Bits
 int yawEncoderBits[8] = { E7, E6, E5, E4, E3, E2, E1, E0 };
-int pitchEncoderBits[8] = { E15, E14, E13, E12, E11, E10, E9, E8 };
+int pitchEncoderBits[8] = { E8, E9, E10, E11, E12, E13, E14, E15 };
 
 static volatile int16_t accumulatedPitch = 0;
 static volatile int16_t accumulatedYaw = 0;
+static volatile uint32_t encoderSampleCount = 0;
+static volatile bool printPitchYaw = true;
+
+bool togglePrintPitchYaw() {
+	printPitchYaw = !printPitchYaw;
+	return printPitchYaw;
+}
+
+void setPrintPitchYaw(bool enabled) {
+	printPitchYaw = enabled;
+}
 
 uint8_t readEncoderBits(int encoderBitsToRead[]) {
 	uint8_t combinedValue = 0;
@@ -96,14 +109,16 @@ void setupRead() {
 	  NULL,
 	  1,
 	  NULL);
+	  // 1);
 
-	xTaskCreate(
+	xTaskCreate( //PinnedToCore(
 	  print_task,
 	  "Print Loop Task",
 	  4096,
 	  NULL,
 	  5,
 	  NULL);
+	  // 1);
 }
 
 
@@ -118,7 +133,7 @@ void print_task(void* params) {
 		int16_t debug_yaw = accumulatedYaw;
 		int16_t debug_pitch = accumulatedPitch;
 
-		if (debug_yaw != prevd_yaw || debug_pitch != prevd_pitch) {
+		if (printPitchYaw && (debug_yaw != prevd_yaw || debug_pitch != prevd_pitch)) {
 			Serial.printf("Yaw: %d | Pitch: %d\n", debug_yaw, debug_pitch);
 
 			prevd_pitch = debug_pitch;
@@ -150,7 +165,9 @@ void read_task(void* params) {
 				// Serial.println("\nSTEP 1: Reset - Expected (110)\n")
 				digitalWrite(BIT0, HIGH);
 				digitalWrite(BIT1, HIGH);
+				#ifdef ACCUMULATION_ENABLED
 				digitalWrite(BIT2, LOW);
+				#endif
 				// Serial.println("\nSTEP 1: Release Reset - Expected (111)\n")
 				digitalWrite(BIT2, HIGH);
 
@@ -199,10 +216,16 @@ void read_task(void* params) {
 				break;
 
 			case 7:
+				#ifndef ACCUMULATION_ENABLED
+				accumulatedPitch = from_parts(pitchLower, pitchHigher);
+				accumulatedYaw = from_parts(yawLower, yawHigher);
+				#else
 				int16_t pitch = from_parts(pitchLower, pitchHigher);
 				int16_t yaw = from_parts(yawLower, yawHigher);
 				accumulatedPitch += pitch;
 				accumulatedYaw += yaw;
+				#endif
+				encoderSampleCount++;
 
 				// Serial.println("\nSTEP 9: Unlatch - Expected (111)\n");
 				digitalWrite(BIT0, HIGH);
