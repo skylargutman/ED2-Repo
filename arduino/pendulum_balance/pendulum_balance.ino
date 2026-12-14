@@ -34,6 +34,8 @@
 // Fall threshold (if pendulum tips past this in balance mode, trip safety)
 #define FALL_ANGLE_COUNTS 12000
 
+#define LIMIT_SIGNAL HIGH
+
 enum SystemState {
     STATE_IDLE,
     STATE_HOMING,
@@ -75,7 +77,7 @@ float Kp_rod = 7.5f;
 float Kp_body = 57.5f;
 float Ki_rod = 10.5f;
 float Ki_body = 75.0f;
-float Kd_rod = 7.5f;
+float Kd_rod = 15.0f;
 float Kd_body = 20.0f;
 float scale_d = 1.0f/20000.0f;
 
@@ -147,7 +149,7 @@ HomingPhase homingStep = HOME_START;
 uint32_t homing_timer = 0;
 
 void runHoming() {
-    bool limit_active = (digitalRead(PIN_LIMIT_SW) == LOW);
+    bool limit_active = (digitalRead(PIN_LIMIT_SW) == LIMIT_SIGNAL);
 
     switch (homingStep) {
         case HOME_START:
@@ -253,7 +255,7 @@ void controlLoopTask(void* pvParameters) {
 
 
         // Check hardware limit trip during operational modes
-        if (digitalRead(PIN_LIMIT_SW) == LOW && currentState != STATE_HOMING && currentState != STATE_IDLE && currentState != STATE_EMERGENCY_STOP) {
+        if (digitalRead(PIN_LIMIT_SW) == LIMIT_SIGNAL && currentState != STATE_HOMING && currentState != STATE_IDLE && currentState != STATE_EMERGENCY_STOP) {
             setMotorOutput(0);
             currentState = STATE_EMERGENCY_STOP;
             Serial.println("[FAULT] Limit switch triggered during runtime!");
@@ -332,8 +334,8 @@ void controlLoopTask(void* pvParameters) {
                 //}
 
 
-                float control_rod = (Kp_rod * rod_error) + ( Ki_rod * total_rod_error) - (Kd_rod * d_rod * scale_d);
-                float control_body = (Kp_body * body_error) + (Ki_body * total_body_error) - (Kd_body * d_body * scale_d);
+                float control_rod = (Kp_rod * rod_error) + ( Ki_rod * total_rod_error) + (Kd_rod * d_rod * scale_d);
+                float control_body = (Kp_body * body_error) + (Ki_body * total_body_error) + (Kd_body * d_body * scale_d);
 
                 if(!(std::abs(control_effort) >= 20000.0f && ((total_rod_error < 0 && total_body_error > 0) || (total_rod_error > 0 && total_body_error < 0))))
                 {
@@ -402,7 +404,7 @@ void processCLICommand(String cmd) {
         Serial.println("[BALANCE] Active. Ensure pendulum was near vertical!");
     }
     else if (cmd.equalsIgnoreCase("status")) {
-        bool limit_active = (digitalRead(PIN_LIMIT_SW) == LOW);
+        bool limit_active = (digitalRead(PIN_LIMIT_SW) == LIMIT_SIGNAL);
         Serial.printf("[TELEM] Rod: %d | Body: %d\n", rod_position, body_position);
         if (limit_active) Serial.println("[TELEM] Limit active!");
     }
