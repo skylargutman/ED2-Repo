@@ -1,0 +1,4 @@
+(fp_lib_table
+	(version 7)
+	(lib (name "TRMS_Custom") (type "KiCad") (uri "${KIPRJMOD}/TRMS_Custom.pretty") (options "") (descr ""))
+)

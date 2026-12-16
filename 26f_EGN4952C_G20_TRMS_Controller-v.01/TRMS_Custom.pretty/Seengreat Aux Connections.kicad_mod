@@ -1,0 +1,107 @@
+(footprint "Seengreat Aux Connections"
+	(version 20260206)
+	(generator "pcbnew")
+	(generator_version "10.0")
+	(layer "F.Cu")
+	(property "Reference" "REF**"
+		(at -12.5 -0.5 0)
+		(unlocked yes)
+		(layer "F.SilkS")
+		(uuid "30840820-a852-437a-9535-3da6b4a587b4")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.1)
+			)
+		)
+	)
+	(property "Value" "Seengreat Aux Connections"
+		(at -12.5 1 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(uuid "d73fc46c-ad61-46b7-b15c-3fcb99a4c2f9")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Datasheet" ""
+		(at 0 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "db715ecf-bae5-4ba1-a869-af09b16cd626")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Description" ""
+		(at 0 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "95222694-f99e-4256-b328-f3dbc581f27e")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(attr through_hole)
+	(duplicate_pad_numbers_are_jumpers no)
+	(fp_text user "${REFERENCE}"
+		(at -12.5 2.5 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(uuid "6c516a8b-6ec7-4503-a2e0-8e339b46eecb")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(pad "1" thru_hole circle
+		(at 0 -4.62)
+		(size 1.8 1.8)
+		(drill 1)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers no)
+		(thermal_bridge_angle 90)
+		(uuid "539496d8-285b-4743-b1f6-46d81a268f41")
+	)
+	(pad "2" thru_hole circle
+		(at 0 -2.08)
+		(size 1.8 1.8)
+		(drill 1)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers no)
+		(thermal_bridge_angle 90)
+		(uuid "1fd106ee-e0e0-4eca-baee-7fbfd771cb9e")
+	)
+	(pad "3" thru_hole circle
+		(at 0 0.46)
+		(size 1.8 1.8)
+		(drill 1)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers no)
+		(thermal_bridge_angle 90)
+		(uuid "c02b4e5c-cce9-4b80-b7c5-ba99f69f4ba8")
+	)
+	(pad "4" thru_hole circle
+		(at 0 3)
+		(size 1.8 1.8)
+		(drill 1)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers no)
+		(thermal_bridge_angle 90)
+		(uuid "b2c8e31f-e55f-4c21-bb81-702fbab00984")
+	)
+	(embedded_fonts no)
+)
